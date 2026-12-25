@@ -5,10 +5,16 @@ from src.ai.grounding import verify_numeric_grounding
 from src.ai.tools import execute_tool
 from src.analytics.customers import get_customer_intelligence
 from src.analytics.experiment import analyze_experiment
-from src.analytics.operations import get_night_mov_curve, get_promo_performance, get_rider_utilization
+from src.analytics.operations import (
+    get_hour_band_city_margin,
+    get_night_mov_curve,
+    get_promo_performance,
+    get_rider_utilization,
+)
 from src.analytics.queries import (
     compute_mandatory_answers,
     get_city_performance,
+    get_dq_before_after_table,
     get_executive_summary,
     get_hourly_distribution,
     get_refund_analysis,
@@ -203,3 +209,32 @@ def test_ops_queries_and_grounding_verifier():
     assert ok["matched"] == ok["checked"] and ok["ratio"] == 1.0
     bad = verify_numeric_grounding("Night has 99,999 fake orders and +88.5% lift.", tc)
     assert bad["matched"] < bad["checked"]
+
+
+def test_novelty_decay_balance_counterfactual_and_hour_band():
+    ex = analyze_experiment()
+    wl = ex["weekly_lift"]
+    assert len(wl) == 8
+    assert wl.loc[wl["launch_week"] == 1, "lift_pct"].iloc[0] > 30.0
+    assert abs(wl.loc[wl["launch_week"] == 8, "lift_pct"].iloc[0]) < 3.0
+    assert ex["late_period_w78"]["p_value"] > 0.05
+
+    # All 3 randomization balance checks pass (SRM, city mix, W1-W8 pre-launch day orders)
+    assert (ex["balance_checks"]["status"] == "PASS").all()
+    assert len(ex["readout_table"]) == 6
+
+    # Daytime habit check (~3.44 each)
+    dh = ex["daytime_habit"]
+    assert abs(dh["with_night_avg_day_orders"] - dh["without_night_avg_day_orders"]) < 0.1
+
+    # W5-W8 counterfactual: Bengaluru & Mumbai > 0, Gurugram & Hyderabad < 0
+    cf = ex["counterfactual_w58"].set_index("city")
+    assert cf.loc["Bengaluru", "est_cm_total"] > 0
+    assert cf.loc["Mumbai", "est_cm_total"] > 0
+    assert cf.loc["Gurugram", "est_cm_total"] < 0
+    assert cf.loc["Hyderabad", "est_cm_total"] < 0
+
+    # Hour-band x city table + single before/after DQ table
+    hb = get_hour_band_city_margin(week_range=(9, 16))
+    assert set(hb["hour_band"].unique()) == {"00–03 Night", "06–11 Morning", "12–17 Afternoon", "18–21 Evening", "22–23 Late Eve"}
+    assert len(get_dq_before_after_table()) == 7

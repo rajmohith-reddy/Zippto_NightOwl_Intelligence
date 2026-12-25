@@ -68,6 +68,25 @@ with st.sidebar:
         index=0,
         help="Applies across Overview, Night Ops, Customers, Experiments, and Decision Lab.",
     )
+    hour_band_filter = st.selectbox(
+        "Hour Band Filter",
+        options=["All", "00–03 Night", "06–11 Morning", "12–17 Afternoon", "18–21 Evening", "22–23 Late Eve"],
+        index=0,
+        help="Filters the hour-band × city margin breakdown and drill-down tables.",
+    )
+    week_range = st.slider(
+        "Week Range (W1–W16)",
+        min_value=1,
+        max_value=16,
+        value=(9, 16),
+        help="W9–W16 = since NightOwl launch (28 Sep – 22 Nov 2026 IST).",
+    )
+    exp_group_filter = st.selectbox(
+        "Experiment Group",
+        options=["All", "control", "free_delivery"],
+        index=0,
+        help="Filters hour-band × city margin & drill-down slices by experiment arm.",
+    )
 
     st.markdown("---")
     with st.expander("AI Analyst Settings", expanded=False):
@@ -110,9 +129,9 @@ resolved_api_key = (
 )
 
 if page == "Overview":
-    pages.render_overview(city_filter)
+    pages.render_overview(city_filter, hour_band_filter, week_range, exp_group_filter)
 elif page == "Night Operations":
-    pages.render_night_operations(city_filter)
+    pages.render_night_operations(city_filter, hour_band_filter, week_range, exp_group_filter)
 elif page == "Customer Intelligence":
     pages.render_customer_intelligence(city_filter)
 elif page == "Experiments":

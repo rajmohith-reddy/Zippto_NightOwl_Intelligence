@@ -539,3 +539,77 @@ def chart_mov_curve(mov_df: pd.DataFrame, active_threshold: float = 599.0) -> go
     )
     fig.update_xaxes(title_text="Minimum Order Value Threshold (₹)")
     return _base_layout(fig, "MOV Threshold Trade-off: Free-Delivery Reach vs Fee Recovery", height=320)
+
+
+def chart_weekly_experiment_lift(weekly_lift_df: pd.DataFrame) -> go.Figure:
+    """Weekly free-delivery night-order lift % with 95% CI error bars (novelty decay)."""
+    fig = go.Figure()
+    upper = (weekly_lift_df["ci_95_high_pct"] - weekly_lift_df["lift_pct"]).tolist()
+    lower = (weekly_lift_df["lift_pct"] - weekly_lift_df["ci_95_low_pct"]).tolist()
+    colors = [T["positive"] if lo > 0 else T["text_muted"] for lo in weekly_lift_df["ci_95_low_pct"]]
+
+    fig.add_trace(go.Bar(
+        x=weekly_lift_df["week_label"],
+        y=weekly_lift_df["lift_pct"],
+        marker_color=colors,
+        error_y=dict(type="data", symmetric=False, array=upper, arrayminus=lower, color=T["text_primary"], thickness=1.5),
+        text=[f"{v:+.1f}%" for v in weekly_lift_df["lift_pct"]],
+        textposition="outside",
+        textfont=dict(color=T["text_primary"], size=11),
+        customdata=weekly_lift_df[["p_value", "treat_orders", "ctrl_orders"]],
+        hovertemplate=(
+            "<b>Launch %{x}</b><br>Lift: %{y:+.2f}%<br>"
+            "Treat: %{customdata[1]:,} | Ctrl: %{customdata[2]:,}<br>"
+            "p-value: %{customdata[0]:.4f}<extra></extra>"
+        ),
+    ))
+    fig.add_hline(y=0, line_color=T["negative"], line_width=1.4, line_dash="dash", annotation_text="0% lift (no effect)")
+    fig.update_xaxes(title_text="Weeks Since Launch (W1 = Dataset W9, W8 = Dataset W16)")
+    fig.update_yaxes(title_text="Night-Order Lift % (95% CI)", range=[-15, max(weekly_lift_df["ci_95_high_pct"].max(), 20) * 1.15])
+    return _base_layout(fig, "Free-Delivery Novelty Decay: Weekly Night-Order Lift (W1–W8)", height=360)
+
+
+def chart_hour_band_city_cm(hb_df: pd.DataFrame) -> go.Figure:
+    """Heatmap of Contribution Margin per Order by Hour Band x City."""
+    piv = hb_df.pivot(index="hour_band", columns="city", values="cm_per_order")
+    z = piv.to_numpy(dtype=float)
+    text = [[f"₹{v:+.1f}" if pd.notna(v) else "" for v in row] for row in z]
+    fig = go.Figure(go.Heatmap(
+        z=z,
+        x=list(piv.columns),
+        y=list(piv.index),
+        text=text,
+        texttemplate="%{text}",
+        textfont=dict(color="#F8FAFC", size=12),
+        colorscale=[
+            [0.0, "#991B1B"],
+            [0.35, "#334155"],
+            [0.65, "#047857"],
+            [1.0, "#10B981"],
+        ],
+        zmid=0,
+        colorbar=dict(title="CM / Order (₹)"),
+    ))
+    fig.update_xaxes(title_text="City")
+    fig.update_yaxes(title_text="Hour Band (IST)", autorange="reversed")
+    return _base_layout(fig, "Contribution Margin / Order: Hour Band × City", height=320)
+
+
+def chart_no_fd_counterfactual(cf_df: pd.DataFrame) -> go.Figure:
+    """W5–W8 estimated CM/order WITHOUT free delivery (control economics scaled to 100% users)."""
+    df = cf_df.sort_values("est_cm_per_order", ascending=True)
+    colors = [T["positive"] if v >= 0 else T["negative"] for v in df["est_cm_per_order"]]
+    fig = go.Figure(go.Bar(
+        x=df["est_cm_per_order"],
+        y=df["city"],
+        orientation="h",
+        marker_color=colors,
+        text=[f"₹{v:+.2f} (₹{t:,.0f})" for v, t in zip(df["est_cm_per_order"], df["est_cm_total"])],
+        textposition="outside",
+        textfont=dict(color=T["text_primary"], size=11),
+    ))
+    fig.add_vline(x=0, line_color=T["text_muted"], line_width=1.2)
+    mn = min(df["est_cm_per_order"].min(), -10) * 1.45
+    mx = max(df["est_cm_per_order"].max(), 10) * 1.65
+    fig.update_xaxes(title_text="Estimated Night CM / Order Without Free Delivery (W5–W8, ₹)", range=[mn, mx])
+    return _base_layout(fig, "W5–W8 Counterfactual: Night Profitability Without Free Delivery", height=290)

@@ -29,6 +29,55 @@ def load_dq_summary(processed_dir: Path | None = None) -> dict[str, Any]:
         return json.load(f)
 
 
+def get_dq_before_after_table(processed_dir: Path | None = None) -> pd.DataFrame:
+    """Single before-vs-after audit table covering every cleaning issue."""
+    dq = load_dq_summary(processed_dir)
+    return pd.DataFrame([
+        {
+            "Issue": "Mixed UTC timestamps (`legacy_pos` ending `Z`)",
+            "Before": f"{dq['utc_raw_row_count']:,} UTC rows",
+            "After": "0 UTC rows (100% IST)",
+            "Action": "Parsed as UTC and converted to Asia/Kolkata (+05:30)",
+        },
+        {
+            "Issue": "Duplicate `order_id` rows (exact + cross-source)",
+            "Before": f"{dq['raw_row_count']:,} raw rows ({dq['duplicate_rows_removed']:,} duplicates)",
+            "After": f"{dq['raw_row_count'] - dq['duplicate_rows_removed']:,} unique order_ids (0 duplicates)",
+            "Action": "Deduplicated on order_id preferring canonical `app` IST rows (3,685 dups if test rows dropped first)",
+        },
+        {
+            "Issue": "Test / QA orders (`is_test=TRUE`, ₹1 GMV)",
+            "Before": f"{dq['test_rows_in_raw']:,} raw rows ({dq['test_rows_removed_after_dedup']:,} unique)",
+            "After": "0 test rows",
+            "Action": "Excluded `C_TEST_QA` synthetic QA records",
+        },
+        {
+            "Issue": "City spelling & case inconsistencies",
+            "Before": f"{dq['city_spelling_fixes']:,} non-canonical cells (13 raw spellings)",
+            "After": "0 unmapped (4 canonical cities)",
+            "Action": "Normalized BLR/Bangalore/Bombay/Gurgaon/Hyd variants",
+        },
+        {
+            "Issue": "Cancelled & separate negative `-R` refund rows",
+            "Before": f"{dq['clean_status_counts'].get('CANCELLED', 0):,} CANCELLED + {dq['refund_count_all_16w']:,} REFUNDED rows",
+            "After": f"{dq['delivered_orders_all_16w']:,} DELIVERED rows (0 unmatched refunds)",
+            "Action": "Excluded CANCELLED; linked 100% of `-R` refunds to parent `order_id` (fixed 4,303 cross-period errors)",
+        },
+        {
+            "Issue": "Missing hourly rider costs",
+            "Before": "Checked 24 hourly buckets",
+            "After": f"{dq['missing_rider_costs']} missing rider costs",
+            "Action": "Joined `cost_rider_by_hour.csv` on IST order hour",
+        },
+        {
+            "Issue": "Zero-order store-nights fixed cost omission risk",
+            "Before": "Order-only aggregation risks omitting idle nights",
+            "After": f"{dq['total_store_nights']:,} store-nights ({dq['zero_order_store_nights']} zero-order)",
+            "Action": f"Built full 16×56 Cartesian spine = ₹{dq['total_store_cost_spine_inr']:,.0f} exact reconciliation",
+        },
+    ])
+
+
 def _city_filter_clause(city: str | None, column: str = "city_clean") -> tuple[str, list[Any]]:
     if city and city != "All":
         return f" AND {column} = ?", [city]
@@ -760,7 +809,7 @@ WHERE ends_with(TRIM(CAST(created_at AS VARCHAR)), 'Z');"""
             "answer": f"{int(dq['duplicate_rows_removed']):,} (exact full-row: {int(dq['exact_full_duplicates']):,}; non-test dups: {int(dq['duplicate_rows_among_non_test']):,})",
             "value": int(dq["duplicate_rows_removed"]),
             "sql": q10_sql,
-            "notes": "Deduplicated on order_id after IST conversion and city normalization; includes cross-source app/legacy_pos pairs.",
+            "notes": "3,702 total duplicate order_id rows removed (1,133 exact copies + cross-source app/legacy_pos pairs). Note: 3,685 duplicates remain if test orders (is_test=TRUE, 17 duplicate rows) are excluded before deduplication.",
         },
         {
             "id": 11,

@@ -12,11 +12,17 @@ from src import config
 from src.ai.analyst import _resolve_llm_config, ask_nightowl
 from src.analytics.customers import get_customer_intelligence
 from src.analytics.experiment import analyze_experiment
-from src.analytics.operations import get_night_mov_curve, get_promo_performance, get_rider_utilization
+from src.analytics.operations import (
+    get_hour_band_city_margin,
+    get_night_mov_curve,
+    get_promo_performance,
+    get_rider_utilization,
+)
 from src.analytics.queries import (
     compute_mandatory_answers,
     get_city_performance,
     get_daily_night_trend,
+    get_dq_before_after_table,
     get_executive_summary,
     get_hourly_distribution,
     get_refund_analysis,
@@ -104,15 +110,42 @@ def _cached_mov_curve(city: str) -> pd.DataFrame:
     return get_night_mov_curve(city=city)
 
 
+@st.cache_data(show_spinner=False)
+def _cached_hour_band_city(city: str, week_range: tuple[int, int], exp_group: str) -> pd.DataFrame:
+    return get_hour_band_city_margin(city=city, week_range=week_range, experiment_group=exp_group)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_dq_table() -> pd.DataFrame:
+    return get_dq_before_after_table()
+
+
 # ---------------------------------------------------------------------------
 # 1. OVERVIEW
 # ---------------------------------------------------------------------------
-def render_overview(city_filter: str) -> None:
+def render_overview(
+    city_filter: str,
+    hour_band_filter: str = "All",
+    week_range: tuple[int, int] = (9, 16),
+    exp_group_filter: str = "All",
+) -> None:
     render_page_hero(
         "Executive Intelligence",
         "Zippto NightOwl Command Center",
-        "Verified post-launch performance (28 Sep – 22 Nov 2026 IST) across Bengaluru, Mumbai, Gurugram, and Hyderabad.",
+        "Verified performance across Bengaluru, Mumbai, Gurugram, and Hyderabad — including active global filters for City, Hour Band, Week Range, and Experiment Arm.",
     )
+
+    hb_df = _cached_hour_band_city(city_filter, week_range, exp_group_filter)
+    hb_slice = hb_df if hour_band_filter == "All" else hb_df.loc[hb_df["hour_band"] == hour_band_filter]
+    if not hb_slice.empty:
+        s_orders = int(hb_slice["orders"].sum())
+        s_cm = float(hb_slice["cm_total"].sum())
+        s_cm_po = s_cm / s_orders if s_orders else 0.0
+        st.caption(
+            f"**Active Slice:** City=`{city_filter}` · Hour Band=`{hour_band_filter}` · "
+            f"Weeks=`W{week_range[0]}–W{week_range[1]}` · Group=`{exp_group_filter}` → "
+            f"**{s_orders:,} orders** · Total CM **₹{s_cm:,.0f}** (**₹{s_cm_po:+.2f}/order**)"
+        )
 
     scope_col, _ = st.columns([2, 3])
     with scope_col:
@@ -246,11 +279,16 @@ def render_overview(city_filter: str) -> None:
 # ---------------------------------------------------------------------------
 # 2. NIGHT OPERATIONS
 # ---------------------------------------------------------------------------
-def render_night_operations(city_filter: str) -> None:
+def render_night_operations(
+    city_filter: str,
+    hour_band_filter: str = "All",
+    week_range: tuple[int, int] = (9, 16),
+    exp_group_filter: str = "All",
+) -> None:
     render_page_hero(
         "Operations & Unit Economics",
         "Night Operations Intelligence",
-        "Hourly demand, city-level profitability, fixed store-night cost dilution, SLA mechanics, and refund reconciliation.",
+        "Hourly demand, hour-band × city margin matrix, store-night fixed-cost dilution, rider utilization, promo ROI, and refund reconciliation.",
     )
 
     s = _cached_summary(city_filter, True)
@@ -293,6 +331,33 @@ def render_night_operations(city_filter: str) -> None:
         st.plotly_chart(charts.chart_daily_night_cm(_cached_daily_night(city_filter)), width="stretch")
     with col6:
         st.plotly_chart(charts.chart_refund_comparison(ref_data["naive_comparison"]), width="stretch")
+
+    # Hour-Band × City Margin Matrix (respects global filters)
+    st.markdown(
+        f"<div class='section-head'>Margin by Hour Band × City (W{week_range[0]}–W{week_range[1]}, Group: {exp_group_filter})</div>",
+        unsafe_allow_html=True,
+    )
+    hb_all = _cached_hour_band_city(city_filter, week_range, exp_group_filter)
+    hb_disp = hb_all if hour_band_filter == "All" else hb_all.loc[hb_all["hour_band"] == hour_band_filter]
+    if not hb_all.empty:
+        hb_c1, hb_c2 = st.columns([1.05, 1.25])
+        with hb_c1:
+            st.plotly_chart(charts.chart_hour_band_city_cm(hb_disp if not hb_disp.empty else hb_all), width="stretch")
+        with hb_c2:
+            tbl = hb_disp[["hour_band", "city", "orders", "aov", "avg_rider_cost", "var_cm_per_order", "cm_per_order", "cm_total"]].copy()
+            tbl.columns = ["Hour Band", "City", "Orders", "AOV (₹)", "Rider (₹)", "Var CM/Ord (₹)", "CM/Ord (₹)", "Total CM (₹)"]
+            st.dataframe(
+                tbl.style.format({
+                    "AOV (₹)": "₹{:,.0f}",
+                    "Rider (₹)": "₹{:.0f}",
+                    "Var CM/Ord (₹)": "₹{:+.2f}",
+                    "CM/Ord (₹)": "₹{:+.2f}",
+                    "Total CM (₹)": "₹{:,.0f}",
+                }),
+                hide_index=True,
+                width="stretch",
+                height=310,
+            )
 
     # Rider Utilization & Promo Code Paradox
     st.markdown("<div class='section-head'>Rider Utilization & Promo Code Impact</div>", unsafe_allow_html=True)
@@ -354,10 +419,11 @@ def render_customer_intelligence(city_filter: str) -> None:
         render_kpi_card("Avg Customer AOV", f"₹{ci['avg_customer_aov']:,.2f}", f"Avg total GMV: ₹{ci['avg_customer_gmv']:,.0f}", "neutral")
 
     render_callout(
-        "💡 Strategic Insight — Habitual Core, Not a Trial Problem",
-        f"With an <b>{ci['night_repeat_rate_pct']:.2f}% repeat rate</b>, customers who try NightOwl quickly become repeat night shoppers. "
-        "Growth strategy should prioritize <b>profitable basket expansion (MOV & bundles)</b> rather than deep acquisition discounts.",
-        "success",
+        "⚠ Walkthrough Trap — Don't Over-Interpret 85.7% Cumulative Repeat",
+        f"An <b>{ci['night_repeat_rate_pct']:.2f}% cumulative 8-week repeat rate</b> only means the customer placed 2+ orders across the whole 8-week window. "
+        "Weekly active retention of the Week-1 night cohort averages <b>~32.3%</b> in any given later week (see cohort heatmap below), "
+        "and total weekly night orders slipped from 3,946 (W9) to 3,538 (W16). Use <b>MOV & bundles</b> to strengthen basket economics alongside retention.",
+        "info",
     )
 
     c1, c2 = st.columns(2)
@@ -437,16 +503,36 @@ def render_experiments(city_filter: str) -> None:
         )
 
     boot = ex["bootstrap_primary_ci"]
+    w78 = ex["late_period_w78"]
+    dh = ex["daytime_habit"]
     render_callout(
-        "⚖ Verdict: Statistically Significant Demand Lift, Economically Negative Without MOV",
-        f"Free delivery lifts night orders/assigned user by <b>{p['lift_pct']:+.2f}%</b> "
-        f"(Welch 95% CI: [{p['ci_95_lift_low_pct']:.2f}%, {p['ci_95_lift_high_pct']:.2f}%] · "
-        f"Bootstrap 95% CI, {boot['n_bootstrap']} resamples: [{boot['boot_lift_low_pct']:.2f}%, {boot['boot_lift_high_pct']:.2f}%]). "
-        f"Activation barely changes ({act['mean_treatment']*100:.2f}% vs {act['mean_control']*100:.2f}%, p = {act['p_value']:.3f}), while "
-        f"orders per active user jump ({ex['orders_per_active_user']['treatment']:.3f} vs {ex['orders_per_active_user']['control']:.3f}). "
-        f"Because waiving ₹25 sacrifices ~₹25/order on every existing order, <b>variable CM per user drops by ₹{abs(cm['abs_diff']):.2f} ({cm['lift_pct']:.1f}%)</b>.",
+        f"🚨 Key Finding — Free-Delivery Lift Faded to {w78['lift_pct']:+.1f}% by Weeks 7–8 (Novelty Effect)",
+        f"The headline <b>{p['lift_pct']:+.2f}%</b> lift (Welch 95% CI [{p['ci_95_lift_low_pct']:+.2f}%, {p['ci_95_lift_high_pct']:+.2f}%] · "
+        f"Bootstrap [{boot['boot_lift_low_pct']:+.2f}%, {boot['boot_lift_high_pct']:+.2f}%]) is inflated by early novelty: "
+        f"<b>+36.6% in W1 down to ~0% by W8</b>. Pooled <b>Weeks 7–8</b> show <b>{w78['lift_pct']:+.2f}%</b> "
+        f"(95% CI [{w78['ci_95_lift_low_pct']:+.2f}%, {w78['ci_95_lift_high_pct']:+.2f}%], p = {w78['p_value']:.4f}) — indistinguishable from zero. "
+        f"Meanwhile, variable CM/assigned user drops <b>₹{cm['abs_diff']:+.2f} ({cm['lift_pct']:+.1f}%)</b>, and daytime orders are identical for night vs non-night users "
+        f"(<b>{dh['with_night_avg_day_orders']:.3f} vs {dh['without_night_avg_day_orders']:.3f}</b>).",
         "danger",
     )
+
+    st.plotly_chart(charts.chart_weekly_experiment_lift(ex["weekly_lift"]), width="stretch")
+
+    r_col, b_col = st.columns([1.35, 1.0])
+    with r_col:
+        st.markdown("<div class='section-head'>Complete Experiment Readout (95% Confidence Intervals)</div>", unsafe_allow_html=True)
+        rt = ex["readout_table"].copy()
+        rt.columns = ["Measure (Free vs Control)", "Control", "Treatment", "Effect", "95% CI", "p-value"]
+        st.dataframe(rt, hide_index=True, width="stretch")
+    with b_col:
+        st.markdown("<div class='section-head'>Randomization Balance Checks</div>", unsafe_allow_html=True)
+        bc = ex["balance_checks"].copy()
+        bc.columns = ["Check", "Statistic", "Detail", "p-value", "Status"]
+        st.dataframe(bc, hide_index=True, width="stretch")
+
+    if not ex["counterfactual_w58"].empty:
+        st.plotly_chart(charts.chart_no_fd_counterfactual(ex["counterfactual_w58"]), width="stretch")
+        st.caption("W5–W8 counterfactual applies control-group margin/order (₹25 fee) scaled to 100% of users vs actual fixed store-night cost (4 weeks × 28 nights × ₹2,300/store).")
 
     c1, c2 = st.columns(2)
     with c1:
@@ -825,6 +911,9 @@ def render_methodology() -> None:
     with k5:
         render_kpi_card("Clean Delivered (16w)", f"{dq['delivered_orders_all_16w']:,}", f"0 unmatched refunds", "pos")
 
+    st.markdown("<div class='section-head'>Before & After Data Quality Audit (Single View)</div>", unsafe_allow_html=True)
+    st.dataframe(_cached_dq_table(), hide_index=True, width="stretch")
+
     st.markdown("<div class='section-head'>All 12 Mandatory Business Questions (Verified Answers + SQL)</div>", unsafe_allow_html=True)
     ans_df = pd.DataFrame([
         {"#": a["id"], "Business Question": a["question"], "Verified Answer": a["answer"], "Notes": a["notes"]}
@@ -876,3 +965,14 @@ def render_methodology() -> None:
 
     st.markdown("<div class='section-head'>Raw Source Schema Inventory</div>", unsafe_allow_html=True)
     st.dataframe(pd.DataFrame(dq["raw_schemas"]), hide_index=True, width="stretch")
+
+    st.markdown("<div class='section-head'>Executive CFO Memo & AI Judgment Note</div>", unsafe_allow_html=True)
+    doc_view = st.segmented_control(
+        "Document View",
+        options=["CFO Decision Memo", "AI Judgment Note"],
+        default="CFO Decision Memo",
+        label_visibility="collapsed",
+    ) or "CFO Decision Memo"
+    doc_path = config.DOCS_DIR / ("cfo_memo.md" if doc_view == "CFO Decision Memo" else "ai_judgment.md")
+    if doc_path.exists():
+        st.container(border=True).markdown(doc_path.read_text(encoding="utf-8"))

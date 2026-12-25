@@ -13,7 +13,7 @@ Generated directly from `data/database/nightowl.duckdb` using `src/analytics/que
 | 7 | City with most negative contribution margin per night order | **Hyderabad (₹-52.14 per night order)** | All 4 cities are negative at night; Hyderabad (-₹52.14) and Gurugram (-₹50.65) suffer from lower order density over fixed ₹2,300 store-night cost. |
 | 8 | Night repeat rate since launch (2+ night orders) | **85.72% (7,687 / 8,968)** | Strong habitual demand among customers who try night delivery. |
 | 9 | Refund rate (refunded GMV % of GMV) for night and day since launch | **Night: 2.72%  /  Day: 1.81%** | Refunds linked to parent order_id; naive timestamp bucketing would misclassify 4,303 cross-period refunds. |
-| 10 | Duplicate order rows removed | **3,702 (exact full-row: 1,133; non-test dups: 3,685)** | Deduplicated on order_id after IST conversion and city normalization; includes cross-source app/legacy_pos pairs. |
+| 10 | Duplicate order rows removed | **3,702 (exact full-row: 1,133; non-test dups: 3,685)** | 3,702 total duplicate order_id rows removed (1,133 exact copies + cross-source app/legacy_pos pairs). Note: 3,685 duplicates remain if test orders (is_test=TRUE, 17 duplicate rows) are excluded before deduplication. |
 | 11 | Raw rows with timestamps stamped in UTC | **102,224** | 100% match legacy_pos source_system rows ending in 'Z' (30.04% of 340,249 raw rows). |
 | 12 | Experiment: night orders per assigned user & % lift | **Free Delivery: 0.7467  /  Control: 0.6501  /  Lift: +14.85%** | Denominator includes ALL 42,000 assigned users (including 0-order users): 21,098 free_delivery, 20,902 control. |
 

@@ -163,22 +163,27 @@ def run_local_fallback(question: str) -> tuple[str, list[dict[str, Any]]]:
             calls,
         )
 
-    if any(k in q for k in ("experiment", "free delivery", "free-delivery", "a/b", "control", "treatment", "srm")) or re.search(r"\blift\b", q):
+    if any(k in q for k in ("experiment", "free delivery", "free-delivery", "a/b", "control", "treatment", "srm", "novelty")) or re.search(r"\blift\b", q):
         res = execute_tool("get_experiment_results", {"city": city})
         calls.append(res)
         d = res["data"]
         p, cm, act, srm = d["primary_orders_per_user"], d["variable_cm_per_user"], d["activation_rate"], d["srm_check"]
         p_str = "< 1e-10" if p["p_value"] < 1e-10 else f"= {p['p_value']:.2e}"
+        w78_line = ""
+        if "late_period_w78" in d:
+            lw = d["late_period_w78"]
+            w78_line = f"- **Novelty decay (W7–W8 pooled):** {lw['lift_pct']:+.2f}% (95% CI [{lw['ci_95_lift_low_pct']:+.2f}%, {lw['ci_95_lift_high_pct']:+.2f}%], p = {lw['p_value']:.4f}) — indistinguishable from zero!\n"
         return (
-            f"**Verified Result**\nFree delivery ({d['filter_city']}, {d['total_assigned_users']:,} users) lifts night orders/user from "
-            f"**{p['mean_control']:.4f} → {p['mean_treatment']:.4f}** (**+{p['lift_pct']:.2f}%**, t = {p['t_stat']:.2f}, p {p_str}).\n\n"
+            f"**Verified Result**\nFree delivery ({d['filter_city']}, {d['total_assigned_users']:,} users) shows a headline **+{p['lift_pct']:.2f}%** 8-week average lift "
+            f"(**{p['mean_control']:.4f} → {p['mean_treatment']:.4f}**, t = {p['t_stat']:.2f}, p {p_str}), **but the lift had disappeared by Week 8 (novelty effect).**\n\n"
             f"**Supporting Evidence**\n"
-            f"- Welch 95% CI: [{p['ci_95_lift_low_pct']:.2f}%, {p['ci_95_lift_high_pct']:.2f}%].\n"
-            f"- Activation: {act['mean_treatment']*100:.2f}% vs {act['mean_control']*100:.2f}%.\n"
+            f"{w78_line}"
+            f"- 8w Welch 95% CI: [{p['ci_95_lift_low_pct']:+.2f}%, {p['ci_95_lift_high_pct']:+.2f}%].\n"
+            f"- Conversion (any night order): {act['mean_treatment']*100:.2f}% vs {act['mean_control']*100:.2f}%.\n"
             f"- **Variable CM/assigned user**: ₹{cm['mean_control']:.2f} → ₹{cm['mean_treatment']:.2f} (**₹{cm['abs_diff']:+.2f}/user**).\n"
             f"- SRM check: {srm['n_treatment']:,} vs {srm['n_control']:,} (p = {srm['p_value']:.4f}).\n\n"
-            f"**Interpretation**\nLift comes from higher repeat frequency, but waiving ₹25 destroys more margin than the extra volume earns.\n\n"
-            f"**Recommended Action**\nTest a **₹599 MOV threshold** inside **Decision Lab** instead of unconditional free delivery.\n\n"
+            f"**Interpretation**\nThe headline +14.85% lift is inflated by early novelty (+36.6% W1 → 0.0% W8) while waiving ₹25 destroys margin immediately.\n\n"
+            f"**Recommended Action**\n**End unconditional free night delivery**, consolidate Gurugram & Hyderabad night stores, and monitor Bengaluru/Mumbai on a ₹599 MOV threshold.\n\n"
             f"**Data Limitations**\n- {d['limitations'][0]}",
             calls,
         )

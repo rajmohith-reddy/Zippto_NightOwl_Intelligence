@@ -134,3 +134,69 @@ def get_night_mov_curve(city: str | None = None, db_path: Path | None = None) ->
             "orders_below": int((~qual_mask).sum()),
         })
     return pd.DataFrame(rows)
+
+
+def get_hour_band_city_margin(
+    city: str | None = None,
+    week_range: tuple[int, int] = (9, 16),
+    experiment_group: str = "All",
+    db_path: Path | None = None,
+) -> pd.DataFrame:
+    """Contribution margin per order by Hour Band x City (incl. fixed store-night cost on Night band)."""
+    clauses = ["week_num BETWEEN ? AND ?"]
+    params: list[Any] = [int(week_range[0]), int(week_range[1])]
+    if city and city != "All":
+        clauses.append("city_clean = ?")
+        params.append(city)
+    if experiment_group and experiment_group != "All":
+        clauses.append("experiment_group = ?")
+        params.append(experiment_group)
+    where_sql = " AND ".join(clauses)
+
+    with get_connection(db_path) as con:
+        df = con.execute(
+            f"""
+            SELECT
+                CASE
+                    WHEN hour_ist BETWEEN 0 AND 3 THEN '00–03 Night'
+                    WHEN hour_ist BETWEEN 6 AND 11 THEN '06–11 Morning'
+                    WHEN hour_ist BETWEEN 12 AND 17 THEN '12–17 Afternoon'
+                    WHEN hour_ist BETWEEN 18 AND 21 THEN '18–21 Evening'
+                    ELSE '22–23 Late Eve'
+                END AS hour_band,
+                city_clean AS city,
+                COUNT(*) AS orders,
+                ROUND(AVG(gmv), 2) AS aov,
+                ROUND(AVG(rider_cost_per_order), 2) AS avg_rider_cost,
+                ROUND(AVG(variable_cm), 2) AS var_cm_per_order,
+                SUM(variable_cm) AS total_var_cm
+            FROM delivered_orders
+            WHERE {where_sql}
+            GROUP BY 1, 2
+            ORDER BY 1, 2
+            """,
+            params,
+        ).fetchdf()
+
+        # Allocate exact fixed store-night cost for Night band in selected week range
+        sc_clauses = ["CAST(FLOOR(DATEDIFF('day', DATE '2026-08-03', date_ist) / 7) + 1 AS INT) BETWEEN ? AND ?"]
+        sc_params: list[Any] = [int(week_range[0]), int(week_range[1])]
+        if city and city != "All":
+            sc_clauses.append("city_clean = ?")
+            sc_params.append(city)
+        sc = con.execute(
+            f"SELECT city_clean AS city, SUM(store_cost_inr) AS store_cost FROM store_nights WHERE {' AND '.join(sc_clauses)} GROUP BY city_clean",
+            sc_params,
+        ).fetchdf()
+
+    if df.empty:
+        return df
+    df = df.merge(sc, on="city", how="left").fillna({"store_cost": 0.0})
+    # Apply fixed store cost only to Night band (and scale proportionally if filtering to one experiment arm)
+    share = 0.5 if experiment_group != "All" else 1.0
+    df["alloc_store_cost"] = df.apply(
+        lambda r: r["store_cost"] * share if r["hour_band"] == "00–03 Night" else 0.0, axis=1
+    )
+    df["cm_total"] = (df["total_var_cm"] - df["alloc_store_cost"]).round(2)
+    df["cm_per_order"] = (df["cm_total"] / df["orders"]).round(2)
+    return df[["hour_band", "city", "orders", "aov", "avg_rider_cost", "var_cm_per_order", "alloc_store_cost", "cm_total", "cm_per_order"]]

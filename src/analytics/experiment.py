@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from math import erf, erfc, sqrt
+from math import erfc, exp, pi, sqrt
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +71,13 @@ def _bootstrap_ci_diff(
         "boot_lift_high_pct": round(float(high / base * 100.0), 2) if base else 0.0,
         "n_bootstrap": n_boot,
     }
+
+
+def _chi2_df3_sf(x: float) -> float:
+    """Exact survival function P(chi2_df3 >= x) without scipy dependency."""
+    if x <= 0:
+        return 1.0
+    return float(erfc(sqrt(x / 2.0)) + sqrt(2.0 * x / pi) * exp(-x / 2.0))
 
 
 def _srm_chi_square(n_treat: int, n_ctrl: int) -> dict[str, Any]:
@@ -168,6 +175,203 @@ def analyze_experiment(city: str | None = None, db_path: Path | None = None) -> 
     city_rows: list[dict[str, Any]] = []
     with get_connection(db_path) as con:
         all_users_df = con.execute("SELECT city_clean, experiment_group, night_orders, night_variable_cm FROM experiment_users").fetchdf()
+        pre_launch_df = con.execute(
+            f"""
+            SELECT customer_id, COUNT(*) AS pre_orders
+            FROM delivered_orders
+            WHERE since_launch = FALSE {city_sql}
+            GROUP BY customer_id
+            """,
+            params,
+        ).fetchdf()
+        weekly_night_df = con.execute(
+            f"""
+            SELECT customer_id, (week_num - 8) AS launch_week, COUNT(*) AS n_orders
+            FROM delivered_orders
+            WHERE since_launch = TRUE AND is_night = TRUE {city_sql}
+            GROUP BY 1, 2
+            """,
+            params,
+        ).fetchdf()
+        night_orders_raw = con.execute(
+            f"""
+            SELECT experiment_group, city_clean, (week_num - 8) AS launch_week, gmv, variable_cm
+            FROM delivered_orders
+            WHERE since_launch = TRUE AND is_night = TRUE {city_sql}
+            """,
+            params,
+        ).fetchdf()
+        post_user_cm = con.execute(
+            f"""
+            SELECT customer_id,
+                   SUM(CASE WHEN NOT is_night THEN 1 ELSE 0 END) AS post_day_orders,
+                   SUM(CASE WHEN is_night THEN 1 ELSE 0 END) AS post_night_orders,
+                   SUM(variable_cm) AS post_total_var_cm
+            FROM delivered_orders
+            WHERE since_launch = TRUE {city_sql}
+            GROUP BY customer_id
+            """,
+            params,
+        ).fetchdf()
+        store_cnt_df = con.execute(
+            "SELECT city_clean AS city, COUNT(*) AS night_stores FROM stores WHERE night_enabled = TRUE GROUP BY city_clean"
+        ).fetchdf()
+
+    # Pre-launch W1-W8 day-order balance check & city-mix chi-square
+    eu_bal = users[["customer_id", "experiment_group", "city_clean"]].merge(
+        pre_launch_df, on="customer_id", how="left"
+    ).fillna({"pre_orders": 0.0})
+    pre_balance = _welch_ttest(
+        eu_bal.loc[eu_bal["experiment_group"] == "free_delivery", "pre_orders"].to_numpy(dtype=float),
+        eu_bal.loc[eu_bal["experiment_group"] == "control", "pre_orders"].to_numpy(dtype=float),
+    )
+    city_ct = pd.crosstab(all_users_df["city_clean"], all_users_df["experiment_group"]).to_numpy(dtype=float)
+    row_sums = city_ct.sum(axis=1, keepdims=True)
+    col_sums = city_ct.sum(axis=0, keepdims=True)
+    expected_ct = row_sums @ col_sums / city_ct.sum()
+    city_chi2 = float(((city_ct - expected_ct) ** 2 / expected_ct).sum())
+    city_p = _chi2_df3_sf(city_chi2)
+    balance_checks = pd.DataFrame([
+        {
+            "check": "Group split (SRM, 50/50)",
+            "statistic": f"χ² = {srm['chi2_stat']:.4f} (df=1)",
+            "detail": f"{srm['n_treatment']:,} vs {srm['n_control']:,} ({srm['share_treatment_pct']:.2f}% / {srm['share_control_pct']:.2f}%)",
+            "p_value": round(srm["p_value"], 4),
+            "status": "PASS" if srm["p_value"] >= 0.01 else "ALERT",
+        },
+        {
+            "check": "City mix balance",
+            "statistic": f"χ² = {city_chi2:.4f} (df=3)",
+            "detail": "4 canonical cities",
+            "p_value": round(city_p, 4),
+            "status": "PASS" if city_p >= 0.01 else "ALERT",
+        },
+        {
+            "check": "Pre-launch orders/user (W1–W8 day)",
+            "statistic": f"t = {pre_balance['t_stat']:.3f}",
+            "detail": f"{pre_balance['mean_treatment']:.4f} vs {pre_balance['mean_control']:.4f}",
+            "p_value": round(pre_balance["p_value"], 4),
+            "status": "PASS" if pre_balance["p_value"] >= 0.05 else "ALERT",
+        },
+    ])
+
+    # Weekly novelty-decay analysis (Launch Weeks 1–8 = Dataset Weeks 9–16)
+    weekly_rows: list[dict[str, Any]] = []
+    base_u = users[["customer_id", "experiment_group"]]
+    for wk in range(1, 9):
+        sub = weekly_night_df.loc[weekly_night_df["launch_week"] == wk, ["customer_id", "n_orders"]]
+        m = base_u.merge(sub, on="customer_id", how="left").fillna({"n_orders": 0.0})
+        a = m.loc[m["experiment_group"] == "free_delivery", "n_orders"].to_numpy(dtype=float)
+        b = m.loc[m["experiment_group"] == "control", "n_orders"].to_numpy(dtype=float)
+        wt = _welch_ttest(a, b)
+        weekly_rows.append({
+            "launch_week": wk,
+            "week_label": f"W{wk}",
+            "treat_orders": int(a.sum()),
+            "ctrl_orders": int(b.sum()),
+            "treat_orders_per_user": round(wt["mean_treatment"], 4),
+            "ctrl_orders_per_user": round(wt["mean_control"], 4),
+            "lift_pct": round(wt["lift_pct"], 2),
+            "ci_95_low_pct": round(wt["ci_95_lift_low_pct"], 2),
+            "ci_95_high_pct": round(wt["ci_95_lift_high_pct"], 2),
+            "p_value": round(wt["p_value"], 5),
+        })
+    weekly_lift_df = pd.DataFrame(weekly_rows)
+
+    sub78 = weekly_night_df.loc[weekly_night_df["launch_week"].isin([7, 8])].groupby("customer_id", as_index=False)["n_orders"].sum()
+    m78 = base_u.merge(sub78, on="customer_id", how="left").fillna({"n_orders": 0.0})
+    late_w78 = _welch_ttest(
+        m78.loc[m78["experiment_group"] == "free_delivery", "n_orders"].to_numpy(dtype=float),
+        m78.loc[m78["experiment_group"] == "control", "n_orders"].to_numpy(dtype=float),
+    )
+
+    t_ord = night_orders_raw.loc[night_orders_raw["experiment_group"] == "free_delivery"]
+    c_ord = night_orders_raw.loc[night_orders_raw["experiment_group"] == "control"]
+    night_aov_test = _welch_ttest(t_ord["gmv"].to_numpy(dtype=float), c_ord["gmv"].to_numpy(dtype=float))
+    night_cm_po_test = _welch_ttest(t_ord["variable_cm"].to_numpy(dtype=float), c_ord["variable_cm"].to_numpy(dtype=float))
+
+    eu_post = users[["customer_id", "experiment_group"]].merge(post_user_cm, on="customer_id", how="left").fillna(0.0)
+    total_cm_user_test = _welch_ttest(
+        eu_post.loc[eu_post["experiment_group"] == "free_delivery", "post_total_var_cm"].to_numpy(dtype=float),
+        eu_post.loc[eu_post["experiment_group"] == "control", "post_total_var_cm"].to_numpy(dtype=float),
+    )
+    readout_table = pd.DataFrame([
+        {
+            "measure": "Conversion (any night order)",
+            "control": f"{activation['mean_control']*100:.2f}%",
+            "treatment": f"{activation['mean_treatment']*100:.2f}%",
+            "effect": f"{(activation['abs_diff']*100):+.2f} pp",
+            "ci_95": f"[{activation['ci_95_low']*100:+.2f}, {activation['ci_95_high']*100:+.2f}] pp",
+            "p_value": round(activation["p_value"], 4),
+        },
+        {
+            "measure": "Night orders per assigned user (8w avg)",
+            "control": f"{primary['mean_control']:.4f}",
+            "treatment": f"{primary['mean_treatment']:.4f}",
+            "effect": f"{primary['lift_pct']:+.2f}%",
+            "ci_95": f"[{primary['ci_95_lift_low_pct']:+.2f}%, {primary['ci_95_lift_high_pct']:+.2f}%]",
+            "p_value": round(primary["p_value"], 6),
+        },
+        {
+            "measure": "Night orders per user (W7–W8 pooled)",
+            "control": f"{late_w78['mean_control']:.4f}",
+            "treatment": f"{late_w78['mean_treatment']:.4f}",
+            "effect": f"{late_w78['lift_pct']:+.2f}%",
+            "ci_95": f"[{late_w78['ci_95_lift_low_pct']:+.2f}%, {late_w78['ci_95_lift_high_pct']:+.2f}%]",
+            "p_value": round(late_w78["p_value"], 4),
+        },
+        {
+            "measure": "Night AOV (GMV / order)",
+            "control": f"₹{night_aov_test['mean_control']:,.2f}",
+            "treatment": f"₹{night_aov_test['mean_treatment']:,.2f}",
+            "effect": f"₹{night_aov_test['abs_diff']:+.2f}",
+            "ci_95": f"[₹{night_aov_test['ci_95_low']:+.2f}, ₹{night_aov_test['ci_95_high']:+.2f}]",
+            "p_value": round(night_aov_test["p_value"], 4),
+        },
+        {
+            "measure": "Night margin/order (before store cost)",
+            "control": f"₹{night_cm_po_test['mean_control']:.2f}",
+            "treatment": f"₹{night_cm_po_test['mean_treatment']:.2f}",
+            "effect": f"₹{night_cm_po_test['abs_diff']:+.2f}",
+            "ci_95": f"[₹{night_cm_po_test['ci_95_low']:+.2f}, ₹{night_cm_po_test['ci_95_high']:+.2f}]",
+            "p_value": round(night_cm_po_test["p_value"], 6),
+        },
+        {
+            "measure": "Day + night margin/user (before store cost)",
+            "control": f"₹{total_cm_user_test['mean_control']:.2f}",
+            "treatment": f"₹{total_cm_user_test['mean_treatment']:.2f}",
+            "effect": f"₹{total_cm_user_test['abs_diff']:+.2f}",
+            "ci_95": f"[₹{total_cm_user_test['ci_95_low']:+.2f}, ₹{total_cm_user_test['ci_95_high']:+.2f}]",
+            "p_value": round(total_cm_user_test["p_value"], 4),
+        },
+    ])
+
+    has_night_mask = eu_post["post_night_orders"] >= 1
+    daytime_habit = {
+        "with_night_avg_day_orders": round(float(eu_post.loc[has_night_mask, "post_day_orders"].mean()), 3),
+        "with_night_users": int(has_night_mask.sum()),
+        "without_night_avg_day_orders": round(float(eu_post.loc[~has_night_mask, "post_day_orders"].mean()), 3),
+        "without_night_users": int((~has_night_mask).sum()),
+    }
+
+    w58_ctrl = night_orders_raw.loc[(night_orders_raw["launch_week"] >= 5) & (night_orders_raw["experiment_group"] == "control")]
+    if not w58_ctrl.empty:
+        cf_agg = w58_ctrl.groupby("city_clean", as_index=False).agg(
+            ctrl_orders_w58=("gmv", "count"),
+            ctrl_var_cm_po=("variable_cm", "mean"),
+        ).rename(columns={"city_clean": "city"})
+        ctrl_share_df = all_users_df.groupby("city_clean").apply(
+            lambda g: float((g["experiment_group"] == "control").mean()), include_groups=False
+        ).reset_index(name="ctrl_share").rename(columns={"city_clean": "city"})
+        cf = cf_agg.merge(ctrl_share_df, on="city").merge(store_cnt_df, on="city")
+        cf["est_orders_100pct"] = (cf["ctrl_orders_w58"] / cf["ctrl_share"]).round(0).astype(int)
+        cf["store_cost_w58"] = cf["night_stores"] * 28 * 2300.0
+        cf["est_cm_total"] = (cf["est_orders_100pct"] * cf["ctrl_var_cm_po"] - cf["store_cost_w58"]).round(0)
+        cf["est_cm_per_order"] = (cf["est_cm_total"] / cf["est_orders_100pct"]).round(2)
+        counterfactual_w58 = cf.sort_values("est_cm_per_order", ascending=False).reset_index(drop=True)
+    else:
+        counterfactual_w58 = pd.DataFrame()
+
     for c_name, grp in city_breakdown.groupby("city"):
         g = {r["experiment_group"]: r for _, r in grp.iterrows()}
         if "free_delivery" in g and "control" in g:
@@ -229,9 +433,10 @@ def analyze_experiment(city: str | None = None, db_path: Path | None = None) -> 
 
     limitations = [
         "Assignment occurs at user level (not store/city level); cannibalization or rider supply contention across groups cannot be fully ruled out.",
-        "Experiment covers the first 8 weeks post-launch (28 Sep – 22 Nov 2026); novelty effects vs long-term habit formation require a longer holdout.",
+        "Experiment covers the first 8 weeks post-launch (28 Sep – 22 Nov 2026); the headline +14.85% lift is inflated by novelty decay and drops to +3.67% (95% CI: -2.30% to +9.63%, p = 0.2287) in pooled Weeks 7–8.",
         "Free delivery waives ₹25/order completely rather than testing minimum-order-value (MOV) thresholds (e.g., free delivery above ₹599).",
-        "No pre-launch night-order baseline exists (night launched Week 9), so variance reduction (CUPED) uses only randomization balance.",
+        "W1–W8 pre-launch day orders DO exist as a balanced pre-launch covariate (p = 0.8257) and can support CUPED variance reduction; no pre-launch night-order history exists because night launched in Week 9.",
+        "Removing an existing free-delivery perk may cause short-term churn beyond never having offered it; monitor Bengaluru & Mumbai closely after sunset.",
         "Because fixed store-night costs are shared across groups, per-user margin comparison uses variable contribution margin (before fixed store cost).",
     ]
 
@@ -240,6 +445,12 @@ def analyze_experiment(city: str | None = None, db_path: Path | None = None) -> 
         "total_assigned_users": int(len(users)),
         "primary_orders_per_user": primary,
         "bootstrap_primary_ci": bootstrap_primary,
+        "late_period_w78": late_w78,
+        "weekly_lift": weekly_lift_df,
+        "readout_table": readout_table,
+        "balance_checks": balance_checks,
+        "daytime_habit": daytime_habit,
+        "counterfactual_w58": counterfactual_w58,
         "activation_rate": activation,
         "orders_per_active_user": {
             "treatment": round(orders_per_active_t, 3),
