@@ -1,0 +1,125 @@
+"""Zippto NightOwl Intelligence — Main Streamlit Application."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import streamlit as st
+from dotenv import load_dotenv
+
+from src import config
+from src.cleaning.pipeline import run_pipeline
+from src.dashboard import pages
+from src.dashboard.styles import inject_css
+
+load_dotenv()
+
+st.set_page_config(
+    page_title="Zippto NightOwl Intelligence",
+    page_icon="🦉",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+inject_css()
+
+
+@st.cache_resource(show_spinner="Building NightOwl analytical database...")
+def ensure_database_ready() -> bool:
+    """Auto-build DuckDB database if missing (helpful on fresh cloud deploys)."""
+    if not config.DB_PATH.exists() or not config.DQ_SUMMARY_JSON.exists():
+        run_pipeline()
+    return True
+
+
+ensure_database_ready()
+
+NAV_ITEMS = [
+    "Overview",
+    "Night Operations",
+    "Customer Intelligence",
+    "Experiments",
+    "Decision Lab",
+    "Ask NightOwl AI",
+    "Data Quality & Methodology",
+]
+
+with st.sidebar:
+    st.markdown(
+        """
+        <div class="brand-bar">
+            <div class="brand-dot">N</div>
+            <div>
+                <div class="brand-title">Zippto NightOwl</div>
+                <div class="brand-sub">Commerce Intelligence</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    page = st.radio("Navigation", NAV_ITEMS, label_visibility="collapsed")
+
+    st.markdown("---")
+    city_filter = st.selectbox(
+        "City Filter",
+        options=["All", *config.CANONICAL_CITIES],
+        index=0,
+        help="Applies across Overview, Night Ops, Customers, Experiments, and Decision Lab.",
+    )
+
+    st.markdown("---")
+    with st.expander("AI Analyst Settings", expanded=False):
+        env_openai_present = bool(os.getenv("OPENAI_API_KEY", "").strip())
+        env_groq_present = bool(os.getenv("GROQ_API_KEY", "").strip())
+        env_hint = "Loaded from .env (Groq)" if (env_groq_present and not env_openai_present) else (
+            "Loaded from .env (OpenAI)" if env_openai_present else "sk-... or gsk_..."
+        )
+        api_key_input = st.text_input(
+            "API Key (OpenAI or Groq)",
+            value="",
+            type="password",
+            placeholder=env_hint,
+            help="Stored only in session memory. Auto-detects OpenAI (sk-...) and Groq (gsk_...).",
+        )
+        default_models = (
+            ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "gpt-4o-mini", "gpt-4o"]
+            if (env_groq_present and not env_openai_present)
+            else ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+        )
+        model_choice = st.selectbox(
+            "Model",
+            options=default_models,
+            index=0,
+            help="Tip: qwen/qwen3.8-27b is fastest (~0.3s) for live demos on Groq; openai/gpt-oss-120b is deepest.",
+        )
+
+    st.markdown("---")
+    st.caption(
+        "Dataset: **Zippto Night Owl v1.1**  \n"
+        "Window: **Aug 3 – Nov 22, 2026 (IST)**  \n"
+        "Launch: **28 Sep 2026, 00:00 IST**  \n"
+        "Engine: **DuckDB + OpenAI Tool Calling**"
+    )
+
+resolved_api_key = (
+    api_key_input.strip()
+    or os.getenv("OPENAI_API_KEY", "").strip()
+    or os.getenv("GROQ_API_KEY", "").strip()
+)
+
+if page == "Overview":
+    pages.render_overview(city_filter)
+elif page == "Night Operations":
+    pages.render_night_operations(city_filter)
+elif page == "Customer Intelligence":
+    pages.render_customer_intelligence(city_filter)
+elif page == "Experiments":
+    pages.render_experiments(city_filter)
+elif page == "Decision Lab":
+    pages.render_decision_lab(city_filter)
+elif page == "Ask NightOwl AI":
+    pages.render_ask_ai(resolved_api_key, model_choice)
+elif page == "Data Quality & Methodology":
+    pages.render_methodology()
