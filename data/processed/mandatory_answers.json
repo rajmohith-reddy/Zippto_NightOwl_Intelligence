@@ -1,0 +1,168 @@
+[
+  {
+    "id": 1,
+    "question": "Delivered orders after cleaning (all 16 weeks)",
+    "answer": "316,981",
+    "value": 316981,
+    "sql": "SELECT COUNT(*) AS delivered_orders FROM delivered_orders;",
+    "notes": "After removing 3,702 duplicate rows and 900 deduplicated test rows (is_test=TRUE), excluding CANCELLED and REFUNDED rows."
+  },
+  {
+    "id": 2,
+    "question": "Net GMV by city since launch (ranked)",
+    "answer": "#1 Bengaluru: \u20b932,123,771.74 | #2 Mumbai: \u20b929,164,027.49 | #3 Gurugram: \u20b917,017,372.66 | #4 Hyderabad: \u20b916,815,852.52",
+    "value": [
+      {
+        "city": "Bengaluru",
+        "gross_gmv": 32768928.7,
+        "refunds": 645156.96,
+        "net_gmv": 32123771.74,
+        "rank": 1
+      },
+      {
+        "city": "Mumbai",
+        "gross_gmv": 29750190.0,
+        "refunds": 586162.51,
+        "net_gmv": 29164027.49,
+        "rank": 2
+      },
+      {
+        "city": "Gurugram",
+        "gross_gmv": 17351666.92,
+        "refunds": 334294.26,
+        "net_gmv": 17017372.66,
+        "rank": 3
+      },
+      {
+        "city": "Hyderabad",
+        "gross_gmv": 17133019.82,
+        "refunds": 317167.3,
+        "net_gmv": 16815852.52,
+        "rank": 4
+      }
+    ],
+    "sql": "SELECT\n    city_clean AS city,\n    ROUND(SUM(gmv), 2) AS gross_gmv,\n    ROUND(SUM(refund_amt), 2) AS refunds,\n    ROUND(SUM(net_gmv), 2) AS net_gmv,\n    RANK() OVER (ORDER BY SUM(net_gmv) DESC) AS rank\nFROM delivered_orders\nWHERE since_launch = TRUE\nGROUP BY city_clean\nORDER BY net_gmv DESC;",
+    "notes": "Refunds (negative -R rows) linked back to parent order_id; placed >= 2026-09-28 00:00 IST."
+  },
+  {
+    "id": 3,
+    "question": "Share of orders since launch that are night orders (%)",
+    "answer": "16.89% (29,343 / 173,726)",
+    "value": 16.89,
+    "sql": "SELECT\n    SUM(CASE WHEN is_night THEN 1 ELSE 0 END) AS night_orders,\n    COUNT(*) AS total_orders,\n    ROUND(100.0 * SUM(CASE WHEN is_night THEN 1 ELSE 0 END) / COUNT(*), 2) AS night_share_pct\nFROM delivered_orders\nWHERE since_launch = TRUE;",
+    "notes": "Night = 00:00 IST inclusive to 04:00 IST exclusive. Launched week 9 (28 Sep 2026)."
+  },
+  {
+    "id": 4,
+    "question": "Average order value (GMV) for night and day since launch",
+    "answer": "Night: \u20b9475.08 | Day: \u20b9575.30",
+    "value": {
+      "night": 475.08,
+      "day": 575.3
+    },
+    "sql": "SELECT\n    period,\n    ROUND(AVG(gmv), 2) AS aov_inr\nFROM delivered_orders\nWHERE since_launch = TRUE\nGROUP BY period\nORDER BY period;",
+    "notes": "Night AOV is \u20b9100.22 lower than Day AOV (-17.4%)."
+  },
+  {
+    "id": 5,
+    "question": "On-time delivery % for night and day since launch",
+    "answer": "Night: 80.31% | Day: 66.58%",
+    "value": {
+      "night": 80.31,
+      "day": 66.58
+    },
+    "sql": "SELECT\n    period,\n    ROUND(100.0 * AVG(CASE WHEN delivered_minutes <= promised_minutes THEN 1.0 ELSE 0.0 END), 2) AS on_time_pct,\n    ROUND(AVG(promised_minutes), 2) AS avg_promised_min,\n    ROUND(AVG(delivered_minutes), 2) AS avg_delivered_min\nFROM delivered_orders\nWHERE since_launch = TRUE\nGROUP BY period\nORDER BY period;",
+    "notes": "Night SLA is 15 min (avg delivered 12.51 min) vs Day SLA 10 min (avg delivered 9.12 min)."
+  },
+  {
+    "id": 6,
+    "question": "Contribution margin per order (night vs day) since launch",
+    "answer": "Night: \u20b9-21.52 | Day: \u20b997.17",
+    "value": {
+      "night": -21.52,
+      "day": 97.17
+    },
+    "sql": "WITH order_agg AS (\n    SELECT\n        period,\n        COUNT(*) AS orders,\n        SUM(net_revenue) AS net_revenue,\n        SUM(rider_cost_per_order) AS rider_cost,\n        SUM(packaging_cost) AS packaging_cost\n    FROM delivered_orders\n    WHERE since_launch = TRUE\n    GROUP BY period\n),\nstore_cost AS (\n    SELECT 'Night' AS period, SUM(store_cost_inr) AS night_store_cost\n    FROM store_nights\n)\nSELECT\n    o.period,\n    o.orders,\n    ROUND((o.net_revenue - o.rider_cost - o.packaging_cost - COALESCE(s.night_store_cost, 0)) / o.orders, 2) AS cm_per_order_inr,\n    ROUND(o.net_revenue - o.rider_cost - o.packaging_cost - COALESCE(s.night_store_cost, 0), 2) AS cm_total_inr\nFROM order_agg o\nLEFT JOIN store_cost s USING (period)\nORDER BY o.period;",
+    "notes": "Exact cost_sheet.json formula: 22%*(GMV-discount)+delivery_fee - rider_cost - \u20b97 packaging - \u20b92,300/store-night (incl. 0-order store-nights)."
+  },
+  {
+    "id": 7,
+    "question": "City with most negative contribution margin per night order",
+    "answer": "Hyderabad (\u20b9-52.14 per night order)",
+    "value": [
+      {
+        "city": "Hyderabad",
+        "night_orders": 5061,
+        "cm_per_night_order_inr": -52.14,
+        "total_night_cm_inr": -263896.17
+      },
+      {
+        "city": "Gurugram",
+        "night_orders": 5239,
+        "cm_per_night_order_inr": -50.65,
+        "total_night_cm_inr": -265379.95
+      },
+      {
+        "city": "Mumbai",
+        "night_orders": 8973,
+        "cm_per_night_order_inr": -9.41,
+        "total_night_cm_inr": -84421.58
+      },
+      {
+        "city": "Bengaluru",
+        "night_orders": 10070,
+        "cm_per_night_order_inr": -1.77,
+        "total_night_cm_inr": -17815.72
+      }
+    ],
+    "sql": "WITH city_night AS (\n    SELECT\n        city_clean AS city,\n        COUNT(*) AS night_orders,\n        SUM(net_revenue) AS net_revenue,\n        SUM(rider_cost_per_order) AS rider_cost,\n        SUM(packaging_cost) AS packaging_cost\n    FROM delivered_orders\n    WHERE since_launch = TRUE AND is_night = TRUE\n    GROUP BY city_clean\n),\ncity_store AS (\n    SELECT city_clean AS city, SUM(store_cost_inr) AS store_cost\n    FROM store_nights\n    GROUP BY city_clean\n)\nSELECT\n    n.city,\n    n.night_orders,\n    ROUND((n.net_revenue - n.rider_cost - n.packaging_cost - s.store_cost) / n.night_orders, 2) AS cm_per_night_order_inr,\n    ROUND(n.net_revenue - n.rider_cost - n.packaging_cost - s.store_cost, 2) AS total_night_cm_inr\nFROM city_night n\nJOIN city_store s USING (city)\nORDER BY cm_per_night_order_inr ASC;",
+    "notes": "All 4 cities are negative at night; Hyderabad (-\u20b952.14) and Gurugram (-\u20b950.65) suffer from lower order density over fixed \u20b92,300 store-night cost."
+  },
+  {
+    "id": 8,
+    "question": "Night repeat rate since launch (2+ night orders)",
+    "answer": "85.72% (7,687 / 8,968)",
+    "value": 85.72,
+    "sql": "WITH cust_night AS (\n    SELECT customer_id, COUNT(*) AS n_orders\n    FROM delivered_orders\n    WHERE since_launch = TRUE AND is_night = TRUE\n    GROUP BY customer_id\n)\nSELECT\n    SUM(CASE WHEN n_orders >= 2 THEN 1 ELSE 0 END) AS repeat_customers,\n    COUNT(*) AS total_night_customers,\n    ROUND(100.0 * SUM(CASE WHEN n_orders >= 2 THEN 1 ELSE 0 END) / COUNT(*), 2) AS night_repeat_rate_pct\nFROM cust_night;",
+    "notes": "Strong habitual demand among customers who try night delivery."
+  },
+  {
+    "id": 9,
+    "question": "Refund rate (refunded GMV % of GMV) for night and day since launch",
+    "answer": "Night: 2.72% | Day: 1.81%",
+    "value": {
+      "night": 2.72,
+      "day": 1.81
+    },
+    "sql": "SELECT\n    period,\n    ROUND(SUM(gmv), 2) AS gross_gmv,\n    ROUND(SUM(refund_amt), 2) AS refunded_gmv,\n    ROUND(100.0 * SUM(refund_amt) / SUM(gmv), 2) AS refund_rate_pct\nFROM delivered_orders\nWHERE since_launch = TRUE\nGROUP BY period\nORDER BY period;",
+    "notes": "Refunds linked to parent order_id; naive timestamp bucketing would misclassify 4,303 cross-period refunds."
+  },
+  {
+    "id": 10,
+    "question": "Duplicate order rows removed",
+    "answer": "3,702 (exact full-row: 1,133; non-test dups: 3,685)",
+    "value": 3702,
+    "sql": "-- Deduplicate raw orders on order_id (cross-source app IST + legacy_pos UTC & exact copies)\nSELECT\n    COUNT(*) AS raw_rows,\n    COUNT(DISTINCT order_id) AS unique_order_ids,\n    COUNT(*) - COUNT(DISTINCT order_id) AS duplicate_rows_removed\nFROM read_csv_auto('data/raw/orders.csv');",
+    "notes": "3,702 total duplicate order_id rows removed (1,133 exact copies + cross-source app/legacy_pos pairs). Note: 3,685 duplicates remain if test orders (is_test=TRUE, 17 duplicate rows) are excluded before deduplication."
+  },
+  {
+    "id": 11,
+    "question": "Raw rows with timestamps stamped in UTC",
+    "answer": "102,224",
+    "value": 102224,
+    "sql": "-- Raw rows originally stamped in UTC (ISO-8601 ending in 'Z', source_system = 'legacy_pos')\nSELECT COUNT(*) AS utc_raw_rows\nFROM read_csv_auto('data/raw/orders.csv')\nWHERE ends_with(TRIM(CAST(created_at AS VARCHAR)), 'Z');",
+    "notes": "100% match legacy_pos source_system rows ending in 'Z' (30.04% of 340,249 raw rows)."
+  },
+  {
+    "id": 12,
+    "question": "Experiment: night orders per assigned user & % lift",
+    "answer": "Free Delivery: 0.7467 | Control: 0.6501 | Lift: +14.85%",
+    "value": {
+      "free_delivery_orders_per_user": 0.746706,
+      "control_orders_per_user": 0.650129,
+      "lift_pct": 14.855
+    },
+    "sql": "WITH grp AS (\n    SELECT\n        experiment_group,\n        COUNT(*) AS assigned_users,\n        SUM(night_orders) AS night_orders,\n        AVG(CAST(night_orders AS DOUBLE)) AS orders_per_user\n    FROM experiment_users\n    GROUP BY experiment_group\n)\nSELECT\n    experiment_group,\n    assigned_users,\n    night_orders,\n    ROUND(orders_per_user, 4) AS orders_per_user\nFROM grp\nORDER BY experiment_group;",
+    "notes": "Denominator includes ALL 42,000 assigned users (including 0-order users): 21,098 free_delivery, 20,902 control."
+  }
+]

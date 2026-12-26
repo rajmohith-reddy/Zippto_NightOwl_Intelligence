@@ -158,4 +158,4 @@ Zippto_NightOwl_Intelligence/
 └── tests/                        # test_boundaries.py · test_pipeline.py · test_analytics.py (19 tests)
 ```
 
-> **Note on data & secrets:** `data/`, `.env`, `certs/`, `*.zip`, and `.venv/` are intentionally excluded via `.gitignore`. Never commit API keys or TLS private keys. For **Streamlit Community Cloud** deployment (automatic trusted `https://`), set **Main file:** `app.py`, add `GROQ_API_KEY` or `OPENAI_API_KEY` in **App Settings → Secrets**, and provide the dataset via processed Parquet files or private cloud storage.
+> **Fresh-clone & cloud ready:** Processed Parquet tables (`~24.5 MB`) are included in `data/processed/`, so `app.py` automatically builds `data/database/nightowl.duckdb` on first boot with zero extra setup. Raw files (`data/raw/`), `.env`, `certs/`, `*.zip`, `dist/`, and `.venv/` remain excluded via `.gitignore`. For **Streamlit Community Cloud** deployment (automatic trusted `https://`), set **Main file:** `app.py` and add `GROQ_API_KEY` or `OPENAI_API_KEY` in **App Settings → Secrets**.

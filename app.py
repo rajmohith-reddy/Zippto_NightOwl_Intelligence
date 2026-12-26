@@ -9,7 +9,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from src import config
-from src.cleaning.pipeline import run_pipeline
+from src.cleaning.pipeline import build_duckdb_from_parquet, run_pipeline
 from src.dashboard import pages
 from src.dashboard.styles import inject_css
 
@@ -27,10 +27,18 @@ inject_css()
 
 @st.cache_resource(show_spinner="Building NightOwl analytical database...")
 def ensure_database_ready() -> bool:
-    """Auto-build DuckDB database if missing (helpful on fresh cloud deploys)."""
-    if not config.DB_PATH.exists() or not config.DQ_SUMMARY_JSON.exists():
+    """Auto-build DuckDB database on fresh clones or Streamlit Community Cloud deploys."""
+    if config.DB_PATH.exists() and config.DQ_SUMMARY_JSON.exists():
+        return True
+    if config.RAW_ORDERS_PATH.exists():
         run_pipeline()
-    return True
+        return True
+    if config.DELIVERED_ORDERS_PARQUET.exists() and (config.PROCESSED_DIR / "stores.parquet").exists():
+        build_duckdb_from_parquet()
+        return True
+    raise FileNotFoundError(
+        "Dataset not found. Place raw files in data/raw/ or processed Parquets in data/processed/."
+    )
 
 
 ensure_database_ready()

@@ -1,0 +1,148 @@
+{
+  "pipeline_run_utc": "2026-12-26T17:10:59Z",
+  "raw_row_count": 340249,
+  "utc_raw_row_count": 102224,
+  "ist_raw_row_count": 238025,
+  "exact_full_duplicates": 1133,
+  "duplicate_rows_removed": 3702,
+  "duplicate_rows_among_non_test": 3685,
+  "cross_source_duplicate_orders": 1547,
+  "test_rows_in_raw": 917,
+  "test_rows_removed_after_dedup": 900,
+  "city_spelling_fixes": 102359,
+  "raw_city_counts": {
+    "Bengaluru": 80300,
+    "Mumbai": 72839,
+    "Gurugram": 42640,
+    "Hyderabad": 42111,
+    "Bombay": 15687,
+    "mumbai": 15577,
+    "bengaluru ": 11624,
+    "Bangalore": 11578,
+    "BLR": 11501,
+    "Gurgaon": 9228,
+    "gurugram": 9088,
+    "hyderabad ": 9041,
+    "Hyd": 9035
+  },
+  "clean_rows_all_statuses": 335647,
+  "clean_status_counts": {
+    "DELIVERED": 316981,
+    "REFUNDED": 10005,
+    "CANCELLED": 8661
+  },
+  "delivered_orders_all_16w": 316981,
+  "delivered_orders_since_launch": 173726,
+  "delivered_night_since_launch": 29343,
+  "delivered_day_since_launch": 144383,
+  "unmatched_refunds": 0,
+  "refund_count_all_16w": 10005,
+  "refund_cross_period_count": 4303,
+  "refund_cross_launch_count": 33,
+  "missing_rider_costs": 0,
+  "night_enabled_stores": 16,
+  "launch_nights_count": 56,
+  "total_store_nights": 896,
+  "zero_order_store_nights": 0,
+  "non_night_enabled_night_orders": 0,
+  "total_store_cost_spine_inr": 2060800.0,
+  "total_store_cost_allocated_inr": 2060800.0,
+  "min_timestamp_ist": "2026-08-03 06:00:31",
+  "max_timestamp_ist": "2026-11-22 23:59:33",
+  "cost_sheet": {
+    "gross_margin_on_goods": 0.22,
+    "packaging_cost_per_order": 7.0,
+    "night_store_cost_per_store_per_night_inr": 2300.0,
+    "notes": "Net revenue = 22% of (GMV - discount) + delivery fee. Night store cost applies to night-enabled stores for every night (00:00-04:00 IST) since launch, spread over that store-night's orders."
+  },
+  "raw_schemas": [
+    {
+      "file": "orders.csv",
+      "rows": 340249,
+      "columns": 15,
+      "column_names": [
+        "order_id",
+        "customer_id",
+        "store_id",
+        "rider_id",
+        "city",
+        "created_at",
+        "source_system",
+        "status",
+        "gmv",
+        "discount",
+        "delivery_fee",
+        "promo_code",
+        "promised_minutes",
+        "delivered_minutes",
+        "is_test"
+      ],
+      "null_cells": 299820
+    },
+    {
+      "file": "customers.csv",
+      "rows": 42000,
+      "columns": 3,
+      "column_names": [
+        "customer_id",
+        "city",
+        "signup_date"
+      ],
+      "null_cells": 0
+    },
+    {
+      "file": "stores.csv",
+      "rows": 28,
+      "columns": 3,
+      "column_names": [
+        "store_id",
+        "city",
+        "night_enabled"
+      ],
+      "null_cells": 0
+    },
+    {
+      "file": "riders.csv",
+      "rows": 240,
+      "columns": 2,
+      "column_names": [
+        "rider_id",
+        "city"
+      ],
+      "null_cells": 0
+    },
+    {
+      "file": "experiment_assignment.csv",
+      "rows": 42000,
+      "columns": 3,
+      "column_names": [
+        "customer_id",
+        "experiment_group",
+        "assigned_at"
+      ],
+      "null_cells": 0
+    },
+    {
+      "file": "cost_rider_by_hour.csv",
+      "rows": 24,
+      "columns": 2,
+      "column_names": [
+        "hour",
+        "rider_cost_per_order"
+      ],
+      "null_cells": 0
+    }
+  ],
+  "date_range_check": {
+    "total_days": 112,
+    "since_launch_days": 56,
+    "night_orders_before_launch": 0
+  },
+  "experiment_summary_counts": {
+    "assigned_users_total": 42000,
+    "groups": {
+      "free_delivery": 21098,
+      "control": 20902
+    }
+  }
+}

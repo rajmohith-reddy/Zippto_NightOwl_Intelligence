@@ -466,6 +466,10 @@ def persist_clean_outputs(result: CleanResult, processed_dir: Path | None = None
     result.cancelled_orders.to_parquet(out_dir / "cancelled_orders.parquet", index=False)
     result.store_nights.to_parquet(out_dir / "store_nights.parquet", index=False)
     result.experiment_users.to_parquet(out_dir / "experiment_users.parquet", index=False)
+    result.stores.to_parquet(out_dir / "stores.parquet", index=False)
+    result.customers.to_parquet(out_dir / "customers.parquet", index=False)
+    result.riders.to_parquet(out_dir / "riders.parquet", index=False)
+    result.rider_cost_by_hour.to_parquet(out_dir / "rider_cost_by_hour.parquet", index=False)
 
     with open(out_dir / "data_quality_summary.json", "w", encoding="utf-8") as f:
         json.dump(result.dq_summary, f, indent=2, default=str)
@@ -510,6 +514,51 @@ def persist_clean_outputs(result: CleanResult, processed_dir: Path | None = None
         """)
     finally:
         con.close()
+
+
+def build_duckdb_from_parquet(
+    processed_dir: Path | None = None,
+    db_path: Path | None = None,
+) -> Path:
+    """Rebuild DuckDB database and views directly from processed Parquet files (for fresh cloud deploys)."""
+    src_dir = processed_dir or config.PROCESSED_DIR
+    target_db = db_path or config.DB_PATH
+    target_db.parent.mkdir(parents=True, exist_ok=True)
+    if target_db.exists():
+        target_db.unlink()
+
+    table_files = {
+        "delivered_orders": "delivered_orders.parquet",
+        "refunds": "refunds.parquet",
+        "cancelled_orders": "cancelled_orders.parquet",
+        "store_nights": "store_nights.parquet",
+        "experiment_users": "experiment_users.parquet",
+        "stores": "stores.parquet",
+        "customers": "customers.parquet",
+        "riders": "riders.parquet",
+        "rider_cost_by_hour": "rider_cost_by_hour.parquet",
+    }
+    con = duckdb.connect(str(target_db))
+    try:
+        for table_name, filename in table_files.items():
+            pq_path = (src_dir / filename).resolve().as_posix()
+            con.execute(f"CREATE TABLE {table_name} AS SELECT * FROM read_parquet('{pq_path}')")
+
+        con.execute("""
+            CREATE VIEW orders_since_launch AS
+            SELECT * FROM delivered_orders WHERE since_launch = TRUE
+        """)
+        con.execute("""
+            CREATE VIEW night_orders_since_launch AS
+            SELECT * FROM delivered_orders WHERE since_launch = TRUE AND is_night = TRUE
+        """)
+        con.execute("""
+            CREATE VIEW day_orders_since_launch AS
+            SELECT * FROM delivered_orders WHERE since_launch = TRUE AND is_night = FALSE
+        """)
+    finally:
+        con.close()
+    return target_db
 
 
 def run_pipeline(raw_dir: Path | None = None, processed_dir: Path | None = None, db_path: Path | None = None) -> CleanResult:
