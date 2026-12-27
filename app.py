@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 from src import config
 from src.cleaning.pipeline import build_duckdb_from_parquet, run_pipeline
-from src.dashboard import pages
+from src.dashboard import explorer, pages
 from src.dashboard.styles import inject_css
 
 load_dotenv()
@@ -44,6 +44,7 @@ def ensure_database_ready() -> bool:
 ensure_database_ready()
 
 NAV_ITEMS = [
+    "Dashboard",
     "Overview",
     "Night Operations",
     "Customer Intelligence",
@@ -74,13 +75,13 @@ with st.sidebar:
         "City Filter",
         options=["All", *config.CANONICAL_CITIES],
         index=0,
-        help="Applies across Overview, Night Ops, Customers, Experiments, and Decision Lab.",
+        help="Applies across the Dashboard and analysis pages.",
     )
     hour_band_filter = st.selectbox(
         "Hour Band Filter",
         options=["All", "00–03 Night", "06–11 Morning", "12–17 Afternoon", "18–21 Evening", "22–23 Late Eve"],
         index=0,
-        help="Filters the hour-band × city margin breakdown and drill-down tables.",
+        help="Applies to every Dashboard metric and the hour-band × city tables.",
     )
     week_range = st.slider(
         "Week Range (W1–W16)",
@@ -93,7 +94,7 @@ with st.sidebar:
         "Experiment Group",
         options=["All", "control", "free_delivery"],
         index=0,
-        help="Filters hour-band × city margin & drill-down slices by experiment arm.",
+        help="Applies to every Dashboard metric and the hour-band × city tables.",
     )
 
     st.markdown("---")
@@ -136,7 +137,9 @@ resolved_api_key = (
     or os.getenv("GROQ_API_KEY", "").strip()
 )
 
-if page == "Overview":
+if page == "Dashboard":
+    explorer.render_dashboard(city_filter, hour_band_filter, week_range, exp_group_filter)
+elif page == "Overview":
     pages.render_overview(city_filter, hour_band_filter, week_range, exp_group_filter)
 elif page == "Night Operations":
     pages.render_night_operations(city_filter, hour_band_filter, week_range, exp_group_filter)

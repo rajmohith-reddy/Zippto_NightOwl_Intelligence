@@ -15,7 +15,7 @@ This note honestly documents **where AI helped, where AI made a concrete error o
 ## 2. Analytical Blind Spot Caught by Independent Re-Audit
 
 - **8-week average hid novelty decay:**  
-  The first version reported the headline `+14.85%` free-delivery lift as a flat 8-week conclusion without decomposing lift week-by-week. Independent auditing revealed lift decayed monotonically from **+36.6% (W1)** to **0.0% (W8)** (pooled W7–W8: **+3.7%**, 95% CI `[−2.3%, +9.6%]`, `p = 0.23`).  
+  The first version reported the headline `+14.85%` free-delivery lift as a flat 8-week conclusion without decomposing lift week-by-week. Independent auditing revealed lift faded unevenly from **+36.6% (W1)** to **0.0% (W8)** (pooled W7–W8: **+3.7%**, 95% CI `[−2.3%, +9.6%]`, `p = 0.23`).  
   **Lesson:** Always check time-series heterogeneity in post-launch experiments before accepting a pooled average.
 - **Over-interpreting cumulative repeat rate (`85.7%`):**  
   Calling `85.7%` (ever placing ≥2 orders across 8 weeks) proof of "habitual retention" obscures that only **~32.3%** of Week-1 night customers order in any given later week and weekly volume slipped from `3,946` to `3,538`. Both metrics are now surfaced together.

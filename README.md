@@ -159,3 +159,8 @@ Zippto_NightOwl_Intelligence/
 ```
 
 > **Fresh-clone & cloud ready:** Processed Parquet tables (`~24.5 MB`) are included in `data/processed/`, so `app.py` automatically builds `data/database/nightowl.duckdb` on first boot with zero extra setup. Raw files (`data/raw/`), `.env`, `certs/`, `*.zip`, `dist/`, and `.venv/` remain excluded via `.gitignore`. For **Streamlit Community Cloud** deployment (automatic trusted `https://`), set **Main file:** `app.py` and add `GROQ_API_KEY` or `OPENAI_API_KEY` in **App Settings → Secrets**.
+
+## Report and main dashboard
+
+- [Report PDF](docs/report.pdf): CFO memo, data quality, unit economics, the 12 answers, experiment readout and AI judgment.
+- The **Dashboard** page filters all six KPIs by city, hour band, week and experiment group, with drill-down to orders.
